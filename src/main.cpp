@@ -1229,6 +1229,14 @@ void periksaSensorPintu()
             {
                 pulihkanStandby("Pintu ditutup | Solenoid terkunci.");
             }
+
+            // Setiap kali pintu tertutup dan locker terkunci,
+            // pastikan sistem kembali ke mode standby.
+            if (statusSiklusPintu == LOCKER_TERKUNCI)
+            {
+                Serial.println("[STANDBY] Pintu tertutup. Locker siap dibuka.");
+                resetPesanMenunggu();
+            }
         }
     }
 

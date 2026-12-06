@@ -34,6 +34,9 @@ int cariIdKosong(int mulaiDari = 1);
 
 int cariFingerprint();
 
+// Minta pesan "Menunggu sidik jari..." dicetak lagi (dipanggil saat standby).
+void resetPesanMenunggu();
+
 bool daftarSatuFingerprint(
     int id,
     const String &namaJari,

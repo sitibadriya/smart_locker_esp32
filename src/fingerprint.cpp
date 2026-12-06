@@ -12,6 +12,15 @@ int maxIdSensor = 127;
 static HookTunggu hookTunggu = nullptr;
 static bool jariPerluDiangkat = false;
 
+// True = pesan "Menunggu sidik jari..." sudah dicetak.
+// Di-reset saat pintu tertutup agar pesan standby muncul lagi.
+static bool sudahMenunggu = false;
+
+void resetPesanMenunggu()
+{
+    sudahMenunggu = false;
+}
+
 void setHookTunggu(HookTunggu hook)
 {
     hookTunggu = hook;
@@ -293,7 +302,6 @@ bool tungguJariDiangkat()
 
 int cariFingerprint()
 {
-    static bool sudahMenunggu = false;
 
     if (jariPerluDiangkat)
     {
