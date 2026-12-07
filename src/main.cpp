@@ -8,6 +8,7 @@
 #include <ArduinoJson.h>
 #include <time.h>
 #include <esp_system.h>
+#include <lwip/dns.h>
 
 #include "fingerprint.h"
 #include "secrets.h"
@@ -47,8 +48,10 @@
 #define DURASI_BUKA_MS 10000
 #endif
 
+// Batas pengaman: solenoid tidak boleh menyala lebih lama dari ini
+// (mencegah solenoid panas dan locker macet saat berjalan mandiri).
 #ifndef BATAS_MAKS_SOLENOID_MS
-#define BATAS_MAKS_SOLENOID_MS 0
+#define BATAS_MAKS_SOLENOID_MS 60000
 #endif
 
 #ifndef PINTU_TERTUTUP_LEVEL
@@ -216,6 +219,33 @@ void kosongkanCache()
 }
 
 // ======================================================
+// DNS
+// ======================================================
+// Wi-Fi kampus kadang tidak meneruskan DNS ke internet
+// (muncul error "DNS Failed" saat memulai Firebase).
+// Jadi ESP32 dipaksa memakai DNS Google dan Cloudflare.
+// IP dari DHCP tetap dipakai, hanya DNS-nya yang diganti.
+
+bool dnsSudahDiatur = false;
+
+void aturDNS()
+{
+    ip_addr_t dnsUtama;
+    ip_addr_t dnsCadangan;
+
+    IP_ADDR4(&dnsUtama, 8, 8, 8, 8);
+    IP_ADDR4(&dnsCadangan, 1, 1, 1, 1);
+
+    dns_setserver(0, &dnsUtama);
+    dns_setserver(1, &dnsCadangan);
+
+    dnsSudahDiatur = true;
+
+    Serial.print("[WIFI] DNS: ");
+    Serial.println(WiFi.dnsIP(0));
+}
+
+// ======================================================
 // WIFI
 // ======================================================
 
@@ -232,6 +262,10 @@ bool hubungkanWiFi(unsigned long timeoutMs = WIFI_TIMEOUT_MS)
 
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
+
+    // Matikan mode hemat daya Wi-Fi. Pada sinyal lemah, mode ini
+    // sering membuat koneksi aman (SSL) ke Firebase gagal/terputus.
+    WiFi.setSleep(false);
 
     // Memulai koneksi baru.
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
@@ -258,6 +292,21 @@ bool hubungkanWiFi(unsigned long timeoutMs = WIFI_TIMEOUT_MS)
 
         Serial.print("[WIFI] RSSI: ");
         Serial.println(WiFi.RSSI());
+
+        aturDNS();
+
+        // Tes DNS: kalau berhasil, IP server Google akan tercetak.
+        IPAddress hasilDns;
+
+        if (WiFi.hostByName("identitytoolkit.googleapis.com", hasilDns))
+        {
+            Serial.print("[WIFI] Tes DNS berhasil: ");
+            Serial.println(hasilDns);
+        }
+        else
+        {
+            Serial.println("[WIFI] Tes DNS gagal.");
+        }
 
         return true;
     }
@@ -1119,6 +1168,28 @@ void perbaruiSiklusLocker()
         {
             pulihkanStandby(
                 "Waktu buka habis. Dikunci kembali.");
+        }
+
+        return;
+    }
+
+    // Akses sah, tetapi pintu tidak dibuka dalam DURASI_BUKA_MS:
+    // kunci lagi dan kembali ke standby, jangan menunggu selamanya.
+    if (statusSiklusPintu == MENUNGGU_PINTU_DIBUKA &&
+        millis() - waktuMulaiSiklus >= DURASI_BUKA_MS)
+    {
+        pulihkanStandby(
+            "Pintu tidak dibuka. Dikunci kembali.");
+
+        if (firebaseReady)
+        {
+            simpanRiwayatAkses(
+                0,
+                "PINTU",
+                "-",
+                "-",
+                "PERINGATAN",
+                "Akses sah, tetapi pintu tidak dibuka. Locker dikunci kembali.");
         }
 
         return;
@@ -2118,6 +2189,9 @@ void loop()
     {
         firebaseReady = false;
 
+        // DNS perlu diatur ulang setelah Wi-Fi tersambung kembali.
+        dnsSudahDiatur = false;
+
         if (millis() - waktuReconnectWiFi >=
             WIFI_RETRY_INTERVAL_MS)
         {
@@ -2140,6 +2214,12 @@ void loop()
         delay(10);
 
         return;
+    }
+
+    // 2b. WIFI BARU TERSAMBUNG KEMBALI: ATUR ULANG DNS
+    if (!dnsSudahDiatur)
+    {
+        aturDNS();
     }
 
     // 3. WIFI SUDAH TERSAMBUNG, FIREBASE BELUM DIMULAI

@@ -2,8 +2,8 @@
 #define CONFIG_H
 
 // Konfigurasi Wi-Fi
-#define WIFI_SSID "vivo Y16"
-#define WIFI_PASSWORD "sibad0202"
+#define WIFI_SSID "STTI"
+#define WIFI_PASSWORD ""
 
 // Konfigurasi Firebase Firestore
 #define FIREBASE_PROJECT_ID "smart-locker-iot-10a0e"
