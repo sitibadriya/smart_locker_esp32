@@ -69,6 +69,13 @@ Buat dokumen berikut **sekali** untuk tiap locker (contoh L01, ulangi untuk L02)
 
 Field `statusPintu` ditulis otomatis oleh ESP32 bila sensor pintu diaktifkan.
 
+Field `lastSeen` (waktu server) ditulis otomatis oleh ESP32 tiap 30 detik (`INTERVAL_DETAK_MS`).
+Dasbor web memakainya untuk menampilkan "Data terakhir: 14.05, 3 menit lalu". Bila ESP32 mati atau
+internetnya putus, `lastSeen` berhenti bertambah dan dasbor berubah menjadi "Perangkat tidak aktif"
+setelah melewati batas di halaman Pengaturan web (bawaan 90 detik). Firmware tidak membaca batas itu,
+jadi perilaku detak tidak berubah walau internet putus. Isi `lastSeen` memakai waktu server, bukan jam
+ESP32, sesuai `firestore.rules`.
+
 Perintah dari aplikasi Flutter:
 
 - **Enrollment:** tulis `enrollment-commands/esp32-locker-01` dengan `command = START_ENROLL`,
@@ -139,6 +146,9 @@ bila sensor terbalik.
    Tempel jari terdaftar: solenoid terbuka. Tarik pintu: `[PINTU] Pintu TERBUKA`. Tutup pintu:
    `[PINTU] Pintu TERTUTUP` dan solenoid terkunci sendiri.
 10. Buka pintu paksa tanpa akses: muncul peringatan dan tercatat di `locker-activity`.
+11. Detak (P14): serial menampilkan `[DETAK] lastSeen terkirim.`, dan `locker-config/L01.lastSeen` di
+    Firestore bertambah tiap 30 detik. Cabut power ESP32, tunggu melewati batas di Pengaturan web:
+    dasbor berubah menjadi "Perangkat tidak aktif".
 
 ## 9. Masalah umum
 

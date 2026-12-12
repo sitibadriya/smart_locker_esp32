@@ -74,6 +74,19 @@
 #define INTERVAL_CEK_SENSOR_MS 30000
 #endif
 
+// P14: perangkat mengirim "detak" (field lastSeen di locker-config) berkala.
+// Dasbor web memakai lastSeen untuk menampilkan "Data terakhir ..." dan
+// "Perangkat tidak aktif". Batas minimum "data dianggap lama" di web adalah
+// 60 detik, jadi interval ini harus tetap jauh di bawahnya.
+#ifndef INTERVAL_DETAK_MS
+#define INTERVAL_DETAK_MS 30000
+#endif
+
+// Jeda mencoba ulang bila pengiriman detak gagal.
+#ifndef JEDA_ULANG_DETAK_MS
+#define JEDA_ULANG_DETAK_MS 10000
+#endif
+
 // ======================================================
 // INTERVAL WIFI
 // ======================================================
@@ -146,10 +159,10 @@ bool fingerprintReady = false;
 bool prosesEnrollmentAktif = false;
 
 unsigned long waktuCekEnrollment = 0;
-const unsigned long INTERVAL_CEK_ENROLLMENT = 6000;
+const unsigned long INTERVAL_CEK_ENROLLMENT = 30000;
 
 unsigned long waktuCekLocker = 0;
-const unsigned long INTERVAL_CEK_LOCKER = 6000;
+const unsigned long INTERVAL_CEK_LOCKER = 15000;
 
 unsigned long waktuReconnectWiFi = 0;
 unsigned long waktuRetryFingerprint = 0;
@@ -518,6 +531,9 @@ bool muatCacheMapping(const String &batchId)
 // HOOK SAAT MENUNGGU FINGERPRINT
 // ======================================================
 
+// Didefinisikan di bawah (setelah kirimStatusPintu).
+void kirimDetakJikaWaktunya();
+
 void layaniFirebase()
 {
     periksaSensorPintu();
@@ -530,6 +546,11 @@ void layaniFirebase()
         Docs.loop();
 
         firebaseReady = app.ready();
+
+        // Selama menunggu jari (enrollment bisa lama), detak tetap dikirim
+        // agar dasbor tidak salah menganggap perangkat tidak aktif.
+        if (firebaseReady)
+            kirimDetakJikaWaktunya();
     }
 }
 
@@ -1078,6 +1099,94 @@ bool kirimStatusPintu(bool tertutup)
         dokumen);
 
     return aClient.lastError().code() == 0;
+}
+
+// ======================================================
+// DETAK PERANGKAT (lastSeen) - P14
+// ======================================================
+//
+// Menulis lastSeen = WAKTU SERVER ke locker-config/<ID_LOCKER>.
+// Memakai waktu server (bukan jam ESP32) karena:
+//   1. jam ESP32 bisa salah bila NTP gagal, dan
+//   2. firestore.rules mewajibkan lastSeen == request.time.
+// Bila Wi-Fi/internet putus, fungsi ini tidak terpanggil dan lastSeen berhenti
+// bertambah. Itulah yang membuat dasbor berubah menjadi "Perangkat tidak aktif".
+
+static unsigned long waktuDetakTerakhir = 0;
+static unsigned long jedaDetakMs = 0; // 0 = belum pernah mengirim, kirim segera
+static bool detakSedangDikirim = false;
+static bool detakTerakhirGagal = false;
+static bool detakPertamaLog = false;
+
+bool kirimDetakPerangkat()
+{
+    if (!firebaseReady)
+        return false;
+
+    String documentPath =
+        "locker-config/" + String(ID_LOCKER);
+
+    FieldTransform::SetToServerValue waktuServer(
+        FieldTransform::REQUEST_TIME);
+
+    FieldTransform::FieldTransform ubahLastSeen(
+        "lastSeen",
+        waktuServer);
+
+    DocumentTransform transform(
+        documentPath,
+        ubahLastSeen);
+
+    Writes writes(
+        Write(transform, Precondition()));
+
+    Docs.commit(
+        aClient,
+        Firestore::Parent(FIREBASE_PROJECT_ID),
+        writes);
+
+    return aClient.lastError().code() == 0;
+}
+
+void kirimDetakJikaWaktunya()
+{
+    if (!firebaseReady ||
+        detakSedangDikirim)
+        return;
+
+    if (jedaDetakMs != 0 &&
+        millis() - waktuDetakTerakhir < jedaDetakMs)
+        return;
+
+    detakSedangDikirim = true;
+    bool berhasil = kirimDetakPerangkat();
+    detakSedangDikirim = false;
+
+    waktuDetakTerakhir = millis();
+
+    if (berhasil)
+    {
+        jedaDetakMs = INTERVAL_DETAK_MS;
+
+        if (detakTerakhirGagal || !detakPertamaLog)
+            Serial.println("[DETAK] lastSeen terkirim.");
+
+        detakTerakhirGagal = false;
+        detakPertamaLog = true;
+    }
+    else
+    {
+        // Coba lagi lebih cepat; jangan menunggu satu interval penuh.
+        jedaDetakMs = JEDA_ULANG_DETAK_MS;
+
+        if (!detakTerakhirGagal)
+        {
+            Serial.print("[DETAK] Gagal mengirim lastSeen: ");
+            Serial.println(aClient.lastError().message());
+        }
+
+        detakTerakhirGagal = true;
+    }
 }
 
 // ======================================================
@@ -2276,6 +2385,9 @@ void loop()
 
         return;
     }
+
+    // 7b. DETAK PERANGKAT (lastSeen) untuk dasbor web
+    kirimDetakJikaWaktunya();
 
     // 8. PERINTAH LOCKER
     cekPerintahLocker();
